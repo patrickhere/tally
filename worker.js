@@ -1,0 +1,129 @@
+// tally: a get.<yourdomain> install short-link with a stats page.
+// every request is redirected (302) to your install script and counted by
+// client type. no ip addresses are kept: only the time, the client type,
+// the country, the first word of the user agent, and the path.
+//
+// routes:
+//   /*          -> 302 to TARGET, counted
+//   /stats      -> html stats page
+//   /stats.json -> the same numbers as json
+//
+// env:
+//   TARGET      (required) absolute url of your install script
+//   STATS_TOKEN (optional) if set, both stats routes need ?token=<value>
+//   TITLE       (optional) name shown on the stats page
+
+export function kind(ua) {
+  const u = ua.toLowerCase();
+  if (!u) return "none";
+  if (u.startsWith("curl/")) return "curl";
+  if (u.startsWith("wget/")) return "wget";
+  if (/bot|crawl|spider|preview|scan|python|go-http|httpx|okhttp|java\/|libwww|headless/.test(u)) return "bot";
+  if (u.startsWith("mozilla/")) return "browser";
+  return "other";
+}
+
+const KINDS = ["curl", "wget", "browser", "bot", "other", "none"];
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (url.pathname === "/stats" || url.pathname === "/stats.json") {
+      if (env.STATS_TOKEN && url.searchParams.get("token") !== env.STATS_TOKEN) {
+        return new Response("not found\n", { status: 404, headers: { "content-type": "text/plain" } });
+      }
+      return stats(req, env, url.pathname === "/stats.json");
+    }
+
+    const ua = req.headers.get("user-agent") || "";
+    // written after the redirect is on its way, and a count that fails
+    // (even synchronously, d1 unreachable) never stops an install
+    ctx.waitUntil(
+      (async () => {
+        await env.DB.prepare("insert into gets (at, kind, country, agent, path) values (?, ?, ?, ?, ?)")
+          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40))
+          .run();
+      })().catch(() => {}),
+    );
+    return Response.redirect(env.TARGET, 302);
+  },
+};
+
+async function stats(req, env, asJson) {
+  const daily = await env.DB.prepare(
+    "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
+  ).all();
+  const total = await env.DB.prepare("select count(*) n from gets").first();
+  const title = env.TITLE || new URL(req.url).hostname;
+
+  const rows = daily.results || [];
+  const byDay = new Map();
+  for (const r of rows) {
+    if (!byDay.has(r.d)) byDay.set(r.d, { d: r.d, total: 0, kinds: {} });
+    const day = byDay.get(r.d);
+    day.total += r.n;
+    day.kinds[r.kind] = r.n;
+  }
+  const days = [...byDay.values()];
+  const total30 = days.reduce((s, d) => s + d.total, 0);
+  const byKind = Object.fromEntries(
+    KINDS.map((k) => [k, days.reduce((s, d) => s + (d.kinds[k] || 0), 0)]),
+  );
+
+  if (asJson) {
+    return Response.json({ title, total: total.n, last30: total30, byKind, days });
+  }
+  return new Response(page(title, total.n, total30, byKind, days), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function page(title, total, total30, byKind, days) {
+  const max = Math.max(1, ...days.map((d) => d.total));
+  const bars = days
+    .map((d) => {
+      const h = Math.round((d.total / max) * 100);
+      return `<div class="bar" style="--h:${h}%" title="${esc(d.d)}: ${d.total}"><span>${d.total || ""}</span><small>${esc(d.d.slice(5))}</small></div>`;
+    })
+    .join("");
+  const kinds = KINDS.filter((k) => byKind[k] > 0)
+    .map((k) => `<tr><td>${k}</td><td class="n">${byKind[k]}</td></tr>`)
+    .join("");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${esc(title)} installs</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 ui-monospace, Menlo, monospace; margin: 2rem auto; max-width: 42rem; padding: 0 1rem; }
+  h1 { font-size: 1.1rem; }
+  .chart { display: flex; align-items: flex-end; gap: 2px; height: 8rem; margin: 1.5rem 0; }
+  .bar { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+  .bar::before { content: ""; width: 100%; height: var(--h); background: #365a40; border-radius: 2px 2px 0 0; }
+  .bar span { font-size: 0.6rem; }
+  .bar small { font-size: 0.55rem; opacity: 0.6; transform: rotate(-60deg); white-space: nowrap; height: 1.1rem; }
+  table { border-collapse: collapse; margin-top: 1rem; }
+  td { padding: 0.15rem 1.5rem 0.15rem 0; }
+  .n { text-align: right; }
+  p { opacity: 0.7; }
+</style>
+</head>
+<body>
+<h1>${esc(title)} installs</h1>
+<p>${total} total, ${total30} in the last 30 days. counted at the redirect, no ip addresses kept.</p>
+<div class="chart">${bars}</div>
+<table>${kinds}</table>
+</body>
+</html>`;
+}

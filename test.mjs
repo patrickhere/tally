@@ -1,0 +1,123 @@
+// node harness: runs the real worker against a fake D1, no cloudflare needed
+import assert from "node:assert/strict";
+import worker, { kind } from "./worker.js";
+
+const rows = [];
+const results = new Map(); // sql prefix -> rows
+function fakeDb() {
+  return {
+    prepare(sql) {
+      const self = {
+        bind(...args) {
+          self.insertArgs = args;
+          return self;
+        },
+        async run() {
+          rows.push({ sql, args: self.insertArgs });
+        },
+        async all() {
+          return { results: results.get(sql) || [] };
+        },
+        async first() {
+          return results.get(sql);
+        },
+      };
+      return self;
+    },
+  };
+}
+const env = { TARGET: "https://example.com/install.sh", TITLE: "testproj", DB: fakeDb() };
+const waits = [];
+const ctx = { waitUntil: (p) => waits.push(p) };
+
+async function call(path, headers = {}) {
+  const req = new Request(`https://get.test${path}`, { headers });
+  return worker.fetch(req, env, ctx);
+}
+
+// kind(): the same classification both live workers use
+assert.equal(kind("curl/8.7.1"), "curl");
+assert.equal(kind("Wget/1.21"), "wget");
+assert.equal(kind("Mozilla/5.0 (Macintosh)"), "browser");
+assert.equal(kind("python-requests/2.31"), "bot");
+assert.equal(kind(""), "none");
+assert.equal(kind("WeirdClient/1"), "other");
+
+// a plain hit redirects to TARGET and counts one row, no ip anywhere
+let res = await call("/");
+assert.equal(res.status, 302);
+assert.equal(res.headers.get("location"), "https://example.com/install.sh");
+await Promise.all(waits);
+const row = rows.at(-1);
+assert.equal(row.args[0].endsWith("Z"), true); // iso time
+assert.equal(row.args[1], "none");
+assert.equal(row.args[2], ""); // country, absent without req.cf
+assert.equal(row.args[3], "");
+assert.equal(row.args[4], "/");
+
+// a curl hit is classified
+res = await call("/", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[1], "curl");
+assert.equal(rows.at(-1).args[3], "curl/8.7.1");
+
+// a deep path is kept, truncated
+res = await call("/some/very/long/path/that/goes/on");
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[4].length <= 40, true);
+
+// stats.json aggregates the fake daily rows
+results.set(
+  "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
+  [
+    { d: "2026-12-01", kind: "curl", n: 3 },
+    { d: "2026-12-01", kind: "browser", n: 1 },
+    { d: "2026-12-02", kind: "curl", n: 2 },
+  ],
+);
+results.set("select count(*) n from gets", { n: 42 });
+res = await call("/stats.json");
+assert.equal(res.status, 200);
+const j = await res.json();
+assert.equal(j.title, "testproj");
+assert.equal(j.total, 42);
+assert.equal(j.last30, 6);
+assert.equal(j.byKind.curl, 5);
+assert.equal(j.byKind.browser, 1);
+assert.equal(j.byKind.wget, 0);
+assert.equal(j.days.length, 2);
+assert.equal(j.days[0].total, 4);
+
+// the html page renders the same numbers and escapes the title
+env.TITLE = 'a<b>"c"';
+res = await call("/stats");
+const html = await res.text();
+assert.equal(res.headers.get("content-type"), "text/html; charset=utf-8");
+assert.equal(html.includes("a&lt;b&gt;"), true);
+assert.equal(html.includes("42 total"), true);
+assert.equal(html.includes("--h:"), true); // bars
+
+// STATS_TOKEN gates both stats routes, 404 so the gate isn't advertised
+env.STATS_TOKEN = "sekret";
+res = await call("/stats.json");
+assert.equal(res.status, 404);
+res = await call("/stats.json?token=wrong");
+assert.equal(res.status, 404);
+res = await call("/stats.json?token=sekret");
+assert.equal(res.status, 200);
+res = await call("/stats?token=sekret");
+assert.equal(res.status, 200);
+// and never gates the install redirect
+res = await call("/");
+assert.equal(res.status, 302);
+
+// a failed count write never breaks the redirect, even a synchronous throw
+env.DB = {
+  prepare() {
+    throw new Error("d1 down");
+  },
+};
+res = await call("/", { "user-agent": "curl/8.7.1" });
+assert.equal(res.status, 302);
+
+console.log("all checks passed");

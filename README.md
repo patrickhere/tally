@@ -1,0 +1,68 @@
+# tally
+
+a `get.<yourdomain>` install short-link with a stats page, for cloudflare workers + d1.
+
+what you get:
+
+- `curl -fsSL https://get.yourdomain.dev | sh` redirects to your real install script
+- every hit is counted by client type (curl, wget, browser, bot), country and path
+- `/stats` is a small html page (30-day chart, totals, breakdown) and `/stats.json` is the same numbers as json
+- no ip addresses are kept
+
+it exists because the same 30-line worker was written twice, for [burner](https://github.com/patrickhere/burner) and [homebeat](https://github.com/patrickhere/homebeat), and reading the numbers meant a manual d1 query.
+
+## setup
+
+you need a cloudflare account with a zone (domain) on it, and node.
+
+1. copy the config:
+
+   ```
+   cp wrangler.jsonc.example wrangler.jsonc
+   ```
+
+   edit it: worker name, route (`get.yourdomain/*`), zone name, and `TARGET`, the absolute url of your install script.
+
+2. create the database:
+
+   ```
+   npx wrangler d1 create <name>-stats
+   ```
+
+   put the printed database_id into wrangler.jsonc.
+
+3. create the table:
+
+   ```
+   npx wrangler d1 execute <name>-stats --remote --file schema.sql
+   ```
+
+4. deploy:
+
+   ```
+   npx wrangler deploy
+   ```
+
+5. dns: add one proxied record for the subdomain, e.g. `AAAA get 100::` (proxied/orange cloud). the worker route picks it up from there.
+
+then point your one-liner at `https://get.yourdomain.dev`.
+
+## stats
+
+- `/stats` - html page
+- `/stats.json` - json: total, last 30 days, per-kind, per-day
+- set `STATS_TOKEN` in the vars to require `?token=<value>` on both. without it they're public (the data is anonymous counts).
+
+## notes
+
+- one worker tracks one target. deploy it again under another name/subdomain for a second project.
+- the count is written after the redirect is sent, and any failure to write (d1 down included) never blocks an install.
+- kinds: `curl`, `wget`, `browser`, `bot` (crawlers, scanners, language http libs), `other`, `none` (empty user agent).
+
+## develop
+
+```
+node test.mjs
+```
+
+runs the real worker against a fake d1: redirect, counting, classification, stats aggregation, the token gate, and the failed-write path.

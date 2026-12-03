@@ -1,0 +1,22 @@
+{
+  // copy to wrangler.jsonc and fill in your values:
+  //   name         a unique worker name, e.g. "<project>-get"
+  //   pattern      your get.<domain> route, on a zone in your cloudflare account
+  //   zone_name    the domain
+  //   database_name  e.g. "<project>-stats"
+  //   database_id  printed by `npx wrangler d1 create <project>-stats`
+  "name": "example-get",
+  "compatibility_date": "2026-11-23",
+  "main": "worker.js",
+  "workers_dev": false,
+  "routes": [{ "pattern": "get.example.com/*", "zone_name": "example.com" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "example-stats", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "vars": {
+    // where installs are sent. required
+    "TARGET": "https://raw.githubusercontent.com/you/yourrepo/main/install.sh",
+    // shown on the stats page. optional
+    "TITLE": "your project",
+    // if set, /stats and /stats.json need ?token=<value>. optional
+    // "STATS_TOKEN": "change-me"
+  }
+}
