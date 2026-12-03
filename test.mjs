@@ -137,6 +137,39 @@ assert.equal(all.total, 50);
 assert.equal(all.last30, 30);
 assert.equal(all.byCountry[0][0], "US");
 
+// the badge: curl+wget by default, kind=all for every hit, never counted
+const rowsBeforeBadge = rows.length;
+results.set("select count(*) n from gets where test = 0 and kind in ('curl', 'wget')", { first: { n: 17 } });
+results.set("select count(*) n from gets where kind in ('curl', 'wget')", { first: { n: 18 } });
+results.set("select count(*) n from gets where test = 0", { first: { n: 19 } });
+res = await call("/badge");
+assert.equal(res.status, 200);
+assert.equal(res.headers.get("content-type"), "image/svg+xml");
+assert.equal(res.headers.get("cache-control"), "max-age=300");
+let svg = await res.text();
+assert.equal(svg.includes(">17<"), true);
+assert.equal(svg.includes(">installs<"), true);
+res = await call("/badge?kind=all");
+svg = await res.text();
+assert.equal(svg.includes(">19<"), true);
+res = await call("/badge?all=1&kind=all");
+svg = await res.text();
+assert.equal(svg.includes(">50<"), true); // the unfiltered total from earlier
+res = await call("/badge?label=burner&color=%23365a40");
+svg = await res.text();
+assert.equal(svg.includes(">burner<"), true);
+assert.equal(svg.includes('fill="#365a40"'), true);
+assert.equal(rows.length, rowsBeforeBadge); // badge reads count nothing
+// the badge obeys STATS_TOKEN like the other stats routes, then it's back off
+env.STATS_TOKEN = "sekret";
+res = await call("/badge");
+assert.equal(res.status, 404);
+res = await call("/badge?token=sekret");
+assert.equal(res.status, 200);
+env.STATS_TOKEN = undefined;
+// put the fixture back for the html test below
+results.set("select count(*) n from gets where test = 0", { first: { n: 42 } });
+
 // the html page renders the same numbers, the countries and escapes the title
 env.TITLE = 'a<b>"c"';
 res = await call("/stats");

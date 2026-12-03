@@ -13,6 +13,8 @@
 //   STATS_TOKEN (optional) if set, both stats routes need ?token=<value>
 //   TITLE       (optional) name shown on the stats page
 
+import { badgeSvg } from "./badge.js";
+
 export function kind(ua) {
   const u = ua.toLowerCase();
   if (!u) return "none";
@@ -28,6 +30,14 @@ const KINDS = ["curl", "wget", "browser", "bot", "other", "none"];
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    if (url.pathname === "/badge") {
+      // a read route, never counted. a private tally (STATS_TOKEN set)
+      // has no public billboard, so it 404s like the other stats routes
+      if (env.STATS_TOKEN && url.searchParams.get("token") !== env.STATS_TOKEN) {
+        return new Response("not found\n", { status: 404, headers: { "content-type": "text/plain" } });
+      }
+      return badge(env, url);
+    }
     const wantStats = url.pathname === "/stats" || url.pathname === "/stats.json";
     if (wantStats) {
       if (env.STATS_TOKEN && url.searchParams.get("token") !== env.STATS_TOKEN) {
@@ -53,6 +63,32 @@ export default {
     return Response.redirect(env.TARGET, 302);
   },
 };
+
+async function badge(env, url) {
+  // "installs" means curl and wget. browsers and bots looking at the badge
+  // or the page don't inflate the number a README advertises
+  const installsOnly = url.searchParams.get("kind") !== "all";
+  const includeTests = url.searchParams.get("all") === "1";
+  let sql;
+  if (installsOnly && includeTests) {
+    sql = "select count(*) n from gets where kind in ('curl', 'wget')";
+  } else if (installsOnly) {
+    sql = "select count(*) n from gets where test = 0 and kind in ('curl', 'wget')";
+  } else {
+    sql = `select count(*) n from gets${includeTests ? "" : " where test = 0"}`;
+  }
+  const row = await env.DB.prepare(sql).first();
+  return new Response(
+    badgeSvg(url.searchParams.get("label") || "installs", row?.n ?? 0, url.searchParams.get("color")),
+    {
+      headers: {
+        "content-type": "image/svg+xml",
+        "cache-control": "max-age=300",
+        "x-content-type-options": "nosniff",
+      },
+    },
+  );
+}
 
 async function stats(req, env, asJson, all) {
   // test hits (ours) are excluded unless ?all=1 says otherwise

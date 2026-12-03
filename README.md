@@ -52,6 +52,7 @@ then point your one-liner at `https://get.yourdomain.dev`.
 - `/stats` - html page
 - `/stats.json` - json: total, last 30 days, per-kind, top countries, per-day
 - set `STATS_TOKEN` in the vars to require `?token=<value>` on both. without it they're public (the data is anonymous counts).
+- `/badge` - svg count for READMEs: `![installs](https://get.yourdomain/badge)`. counts curl and wget hits only by default (`?kind=all` for every hit), `?label=` and `?color=` for style, cached 5 minutes. 404s if `STATS_TOKEN` is set: a private tally has no public billboard.
 - set `TEST_TAG` to keep your own test hits out of the numbers: a request with `?t=<tag>` is counted with a test flag and excluded from the stats unless you add `?all=1`. the redirect never carries the query string, so the tag never reaches your install script. your test one-liner becomes `curl -fsSL "https://get.yourdomain/?t=thetag" | sh`
 
 ## notes
