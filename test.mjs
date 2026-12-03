@@ -3,23 +3,27 @@ import assert from "node:assert/strict";
 import worker, { kind } from "./worker.js";
 
 const rows = [];
-const results = new Map(); // sql -> { all?: [], first?: {} }
+const results = new Map(); // sql (or sql::bind) -> { all?: [], first?: {} }
+const key = (sql, bind) => (bind ? sql + "::" + JSON.stringify(bind) : sql);
 function fakeDb() {
   return {
     prepare(sql) {
       const self = {
         bind(...args) {
           self.insertArgs = args;
+          self.selectBind = args;
           return self;
         },
         async run() {
           rows.push({ sql, args: self.insertArgs });
         },
         async all() {
-          return { results: results.get(sql)?.all || [] };
+          const hit = results.get(key(sql, self.selectBind)) || results.get(sql);
+          return { results: hit?.all || [] };
         },
         async first() {
-          return results.get(sql)?.first;
+          const hit = results.get(key(sql, self.selectBind)) || results.get(sql);
+          return hit?.first;
         },
       };
       return self;
@@ -90,7 +94,7 @@ env.TEST_TAG = "mark";
 
 // stats.json aggregates the fake daily rows and the top countries, real hits only
 results.set(
-  "select date(at) d, kind, count(*) n from gets where test = 0 and at >= date('now', '-29 days') group by d, kind order by d",
+  "select date(at) d, kind, count(*) n from gets where test = 0 and project = ? and at >= date('now', '-29 days') group by d, kind order by d",
   { all: [
     { d: "2026-12-01", kind: "curl", n: 3 },
     { d: "2026-12-01", kind: "browser", n: 1 },
@@ -98,13 +102,13 @@ results.set(
   ] },
 );
 results.set(
-  "select country, count(*) n from gets where test = 0 and at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+  "select country, count(*) n from gets where test = 0 and project = ? and at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
   { all: [
     { country: "US", n: 4 },
     { country: "DE", n: 2 },
   ] },
 );
-results.set("select count(*) n from gets where test = 0", { first: { n: 42 } });
+results.set("select count(*) n from gets where test = 0 and project = ?", { first: { n: 42 } });
 res = await call("/stats.json");
 assert.equal(res.status, 200);
 const j = await res.json();
@@ -123,14 +127,14 @@ assert.equal(j.days[0].total, 4);
 
 // ?all=1 drops the test filter and reads the unfiltered queries
 results.set(
-  "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
+  "select date(at) d, kind, count(*) n from gets where project = ? and at >= date('now', '-29 days') group by d, kind order by d",
   { all: [{ d: "2026-12-01", kind: "curl", n: 30 }] },
 );
 results.set(
-  "select country, count(*) n from gets where at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+  "select country, count(*) n from gets where project = ? and at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
   { all: [{ country: "US", n: 30 }] },
 );
-results.set("select count(*) n from gets", { first: { n: 50 } });
+results.set("select count(*) n from gets where project = ?", { first: { n: 50 } });
 res = await call("/stats.json?all=1");
 const all = await res.json();
 assert.equal(all.total, 50);
@@ -139,9 +143,9 @@ assert.equal(all.byCountry[0][0], "US");
 
 // the badge: curl+wget by default, kind=all for every hit, never counted
 const rowsBeforeBadge = rows.length;
-results.set("select count(*) n from gets where test = 0 and kind in ('curl', 'wget')", { first: { n: 17 } });
-results.set("select count(*) n from gets where kind in ('curl', 'wget')", { first: { n: 18 } });
-results.set("select count(*) n from gets where test = 0", { first: { n: 19 } });
+results.set("select count(*) n from gets where test = 0 and project = ? and kind in ('curl', 'wget')", { first: { n: 17 } });
+results.set("select count(*) n from gets where project = ? and kind in ('curl', 'wget')", { first: { n: 18 } });
+results.set("select count(*) n from gets where test = 0 and project = ?", { first: { n: 19 } });
 res = await call("/badge");
 assert.equal(res.status, 200);
 assert.equal(res.headers.get("content-type"), "image/svg+xml");
@@ -168,7 +172,7 @@ res = await call("/badge?token=sekret");
 assert.equal(res.status, 200);
 env.STATS_TOKEN = undefined;
 // put the fixture back for the html test below
-results.set("select count(*) n from gets where test = 0", { first: { n: 42 } });
+results.set("select count(*) n from gets where test = 0 and project = ?", { first: { n: 42 } });
 
 // the html page renders the same numbers, the countries and escapes the title
 env.TITLE = 'a<b>"c"';
@@ -194,6 +198,59 @@ assert.equal(res.status, 200);
 // and never gates the install redirect
 res = await call("/");
 assert.equal(res.status, 302);
+
+// multi-project: one worker, several projects, root unchanged
+env.STATS_TOKEN = undefined;
+env.TITLE = "testproj";
+env.PROJECTS = JSON.stringify({ burner: "https://example.com/burner-get.sh", homebeat: "https://example.com/homebeat-install.sh" });
+res = await call("/burner", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(res.status, 302);
+assert.equal(res.headers.get("location"), "https://example.com/burner-get.sh");
+assert.equal(rows.at(-1).args[5], "burner");
+res = await call("/homebeat", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[5], "homebeat");
+// the bare path stays the root project
+res = await call("/", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[5], "");
+// per-project stats and badge read only that project's rows
+const burnerDaily = "select date(at) d, kind, count(*) n from gets where test = 0 and project = ? and at >= date('now', '-29 days') group by d, kind order by d";
+results.set(burnerDaily + '::["burner"]', { all: [{ d: "2026-12-02", kind: "curl", n: 2 }] });
+results.set(
+  "select country, count(*) n from gets where test = 0 and project = ? and at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10" + '::["burner"]',
+  { all: [] },
+);
+results.set("select count(*) n from gets where test = 0 and project = ?" + '::["burner"]', { first: { n: 7 } });
+results.set(
+  "select count(*) n from gets where test = 0 and project = ? and kind in ('curl', 'wget')" + '::["burner"]',
+  { first: { n: 6 } },
+);
+res = await call("/burner/stats.json");
+let pj = await res.json();
+assert.equal(pj.title, "burner");
+assert.equal(pj.total, 7);
+assert.equal(pj.last30, 2);
+res = await call("/burner/badge");
+svg = await res.text();
+assert.equal(svg.includes(">6<"), true);
+// root stats still read the root fixtures
+res = await call("/stats.json");
+pj = await res.json();
+assert.equal(pj.title, "testproj");
+assert.equal(pj.total, 42);
+// a project named "stats" can't exist: the route is reserved
+env.PROJECTS = JSON.stringify({ stats: "https://example.com/x.sh" });
+res = await call("/");
+assert.equal(res.status, 500);
+// and a worker with no TARGET answers 500 instead of redirecting nowhere
+env.PROJECTS = undefined;
+const targetBak = env.TARGET;
+env.TARGET = undefined;
+res = await call("/");
+assert.equal(res.status, 500);
+env.TARGET = targetBak;
 
 // a failed count write never breaks the redirect, even a synchronous throw
 env.DB = {

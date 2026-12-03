@@ -57,7 +57,7 @@ then point your one-liner at `https://get.yourdomain.dev`.
 
 ## notes
 
-- one worker tracks one target. deploy it again under another name/subdomain for a second project.
+- one worker tracks one target by default. for more projects on the same worker and d1, set `PROJECTS` to a json map of path prefix -> target: `get.yourdomain/otherproj` redirects there, counts under `otherproj`, and gets its own `/otherproj/stats` and `/otherproj/badge`. the bare path stays the root project, so the main one-liner never grows a path. a prefix named `stats` is refused: the route is reserved.
 - the count is written after the redirect is sent, and any failure to write (d1 down included) never blocks an install.
 - kinds: `curl`, `wget`, `browser`, `bot` (crawlers, scanners, language http libs), `other`, `none` (empty user agent).
 

@@ -27,23 +27,38 @@ export function kind(ua) {
 
 const KINDS = ["curl", "wget", "browser", "bot", "other", "none"];
 
+function projectsOf(env) {
+  if (!env.PROJECTS) return {};
+  try {
+    return JSON.parse(env.PROJECTS);
+  } catch {
+    return {};
+  }
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (url.pathname === "/badge") {
+    const projects = projectsOf(env);
+    // /stats is a route, so a project can't be called that
+    if ("stats" in projects) {
+      return new Response("project name 'stats' is reserved\n", { status: 500, headers: { "content-type": "text/plain" } });
+    }
+
+    // a path like /<proj>[/stats|/stats.json|/badge] belongs to that project.
+    // anything else (including /) is the root project
+    const segs = url.pathname.split("/").filter(Boolean);
+    const prefix = segs[0] in projects ? segs[0] : "";
+    const subPath = segs.slice(prefix ? 1 : 0).join("/");
+
+    if (subPath === "badge" || subPath === "stats" || subPath === "stats.json") {
       // a read route, never counted. a private tally (STATS_TOKEN set)
       // has no public billboard, so it 404s like the other stats routes
       if (env.STATS_TOKEN && url.searchParams.get("token") !== env.STATS_TOKEN) {
         return new Response("not found\n", { status: 404, headers: { "content-type": "text/plain" } });
       }
-      return badge(env, url);
-    }
-    const wantStats = url.pathname === "/stats" || url.pathname === "/stats.json";
-    if (wantStats) {
-      if (env.STATS_TOKEN && url.searchParams.get("token") !== env.STATS_TOKEN) {
-        return new Response("not found\n", { status: 404, headers: { "content-type": "text/plain" } });
-      }
-      return stats(req, env, url.pathname === "/stats.json", url.searchParams.get("all") === "1");
+      if (subPath === "badge") return badge(env, url, prefix);
+      return stats(req, env, subPath === "stats.json", url.searchParams.get("all") === "1", prefix);
     }
 
     const ua = req.headers.get("user-agent") || "";
@@ -51,33 +66,36 @@ export default {
     // the redirect never carries the query string, so the tag stays private
     // and the install script never sees it
     const marked = env.TEST_TAG ? url.searchParams.get("t") === env.TEST_TAG : false;
+    const target = prefix ? projects[prefix] : env.TARGET;
+    if (!target) {
+      return new Response("no TARGET configured\n", { status: 500, headers: { "content-type": "text/plain" } });
+    }
     // written after the redirect is on its way, and a count that fails
     // (even synchronously, d1 unreachable) never stops an install
     ctx.waitUntil(
       (async () => {
         await env.DB.prepare("insert into gets (at, kind, country, agent, path, project, test) values (?, ?, ?, ?, ?, ?, ?)")
-          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40), "", marked ? 1 : 0)
+          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40), prefix, marked ? 1 : 0)
           .run();
       })().catch(() => {}),
     );
-    return Response.redirect(env.TARGET, 302);
+    return Response.redirect(target, 302);
   },
 };
 
-async function badge(env, url) {
+async function badge(env, url, project) {
   // "installs" means curl and wget. browsers and bots looking at the badge
   // or the page don't inflate the number a README advertises
   const installsOnly = url.searchParams.get("kind") !== "all";
   const includeTests = url.searchParams.get("all") === "1";
+  const real = includeTests ? "" : "test = 0 and ";
   let sql;
-  if (installsOnly && includeTests) {
-    sql = "select count(*) n from gets where kind in ('curl', 'wget')";
-  } else if (installsOnly) {
-    sql = "select count(*) n from gets where test = 0 and kind in ('curl', 'wget')";
+  if (installsOnly) {
+    sql = `select count(*) n from gets where ${real}project = ? and kind in ('curl', 'wget')`;
   } else {
-    sql = `select count(*) n from gets${includeTests ? "" : " where test = 0"}`;
+    sql = `select count(*) n from gets where ${real}project = ?`;
   }
-  const row = await env.DB.prepare(sql).first();
+  const row = await env.DB.prepare(sql).bind(project).first();
   return new Response(
     badgeSvg(url.searchParams.get("label") || "installs", row?.n ?? 0, url.searchParams.get("color")),
     {
@@ -90,17 +108,24 @@ async function badge(env, url) {
   );
 }
 
-async function stats(req, env, asJson, all) {
-  // test hits (ours) are excluded unless ?all=1 says otherwise
+async function stats(req, env, asJson, all, project) {
+  // test hits (ours) are excluded unless ?all=1 says otherwise,
+  // and every number is scoped to one project ("" is the root)
   const onlyReal = all ? "" : "test = 0 and ";
   const daily = await env.DB.prepare(
-    `select date(at) d, kind, count(*) n from gets where ${onlyReal}at >= date('now', '-29 days') group by d, kind order by d`,
-  ).all();
+    `select date(at) d, kind, count(*) n from gets where ${onlyReal}project = ? and at >= date('now', '-29 days') group by d, kind order by d`,
+  )
+    .bind(project)
+    .all();
   const countries = await env.DB.prepare(
-    `select country, count(*) n from gets where ${onlyReal}at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10`,
-  ).all();
-  const total = await env.DB.prepare(`select count(*) n from gets${all ? "" : " where test = 0"}`).first();
-  const title = env.TITLE || new URL(req.url).hostname;
+    `select country, count(*) n from gets where ${onlyReal}project = ? and at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10`,
+  )
+    .bind(project)
+    .all();
+  const total = await env.DB.prepare(`select count(*) n from gets where ${onlyReal}project = ?`)
+    .bind(project)
+    .first();
+  const title = (project ? project : env.TITLE) || new URL(req.url).hostname;
 
   const rows = daily.results || [];
   const byDay = new Map();

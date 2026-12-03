@@ -12,11 +12,18 @@
   "routes": [{ "pattern": "get.example.com/*", "zone_name": "example.com" }],
   "d1_databases": [{ "binding": "DB", "database_name": "example-stats", "database_id": "00000000-0000-0000-0000-000000000000" }],
   "vars": {
-    // where installs are sent. required
+    // where root installs are sent. required
     "TARGET": "https://raw.githubusercontent.com/you/yourrepo/main/install.sh",
     // shown on the stats page. optional
     "TITLE": "your project",
     // if set, /stats and /stats.json need ?token=<value>. optional
-    // "STATS_TOKEN": "change-me"
+    // "STATS_TOKEN": "change-me",
+    // if set, marks your own ?t= test hits so they stay out of the stats. optional
+    // "TEST_TAG": "change-me",
+    // if set, more projects on this same worker and d1: path prefix -> target.
+    // /<proj> redirects there and counts under <proj>, /<proj>/stats and
+    // /<proj>/badge are its own. the bare path stays the root (TARGET).
+    // a prefix named "stats" is refused: the route is reserved.
+    // "PROJECTS": { "otherproj": "https://raw.githubusercontent.com/you/other/main/install.sh" }
   }
 }
