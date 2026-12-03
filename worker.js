@@ -53,6 +53,9 @@ async function stats(req, env, asJson) {
   const daily = await env.DB.prepare(
     "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
   ).all();
+  const countries = await env.DB.prepare(
+    "select country, count(*) n from gets where at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+  ).all();
   const total = await env.DB.prepare("select count(*) n from gets").first();
   const title = env.TITLE || new URL(req.url).hostname;
 
@@ -69,11 +72,12 @@ async function stats(req, env, asJson) {
   const byKind = Object.fromEntries(
     KINDS.map((k) => [k, days.reduce((s, d) => s + (d.kinds[k] || 0), 0)]),
   );
+  const byCountry = (countries.results || []).map((r) => [r.country, r.n]);
 
   if (asJson) {
-    return Response.json({ title, total: total.n, last30: total30, byKind, days });
+    return Response.json({ title, total: total.n, last30: total30, byKind, byCountry, days });
   }
-  return new Response(page(title, total.n, total30, byKind, days), {
+  return new Response(page(title, total.n, total30, byKind, byCountry, days), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
@@ -86,7 +90,7 @@ function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
-function page(title, total, total30, byKind, days) {
+function page(title, total, total30, byKind, byCountry, days) {
   const max = Math.max(1, ...days.map((d) => d.total));
   const bars = days
     .map((d) => {
@@ -96,6 +100,9 @@ function page(title, total, total30, byKind, days) {
     .join("");
   const kinds = KINDS.filter((k) => byKind[k] > 0)
     .map((k) => `<tr><td>${k}</td><td class="n">${byKind[k]}</td></tr>`)
+    .join("");
+  const countryRows = byCountry
+    .map(([c, n]) => `<tr><td>${esc(c)}</td><td class="n">${n}</td></tr>`)
     .join("");
   return `<!doctype html>
 <html lang="en">
@@ -108,6 +115,8 @@ function page(title, total, total30, byKind, days) {
   :root { color-scheme: light dark; }
   body { font: 15px/1.5 ui-monospace, Menlo, monospace; margin: 2rem auto; max-width: 42rem; padding: 0 1rem; }
   h1 { font-size: 1.1rem; }
+  h2 { font-size: 0.9rem; margin-bottom: 0; }
+  .tables { display: flex; gap: 3rem; flex-wrap: wrap; }
   .chart { display: flex; align-items: flex-end; gap: 2px; height: 8rem; margin: 1.5rem 0; }
   .bar { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
   .bar::before { content: ""; width: 100%; height: var(--h); background: #365a40; border-radius: 2px 2px 0 0; }
@@ -123,7 +132,10 @@ function page(title, total, total30, byKind, days) {
 <h1>${esc(title)} installs</h1>
 <p>${total} total, ${total30} in the last 30 days. counted at the redirect, no ip addresses kept.</p>
 <div class="chart">${bars}</div>
-<table>${kinds}</table>
+<div class="tables">
+<div><h2>by client</h2><table>${kinds}</table></div>
+${countryRows ? `<div><h2>top countries</h2><table>${countryRows}</table></div>` : ""}
+</div>
 </body>
 </html>`;
 }

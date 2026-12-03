@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker, { kind } from "./worker.js";
 
 const rows = [];
-const results = new Map(); // sql prefix -> rows
+const results = new Map(); // sql -> { all?: [], first?: {} }
 function fakeDb() {
   return {
     prepare(sql) {
@@ -16,10 +16,10 @@ function fakeDb() {
           rows.push({ sql, args: self.insertArgs });
         },
         async all() {
-          return { results: results.get(sql) || [] };
+          return { results: results.get(sql)?.all || [] };
         },
         async first() {
-          return results.get(sql);
+          return results.get(sql)?.first;
         },
       };
       return self;
@@ -66,16 +66,23 @@ res = await call("/some/very/long/path/that/goes/on");
 await Promise.all(waits);
 assert.equal(rows.at(-1).args[4].length <= 40, true);
 
-// stats.json aggregates the fake daily rows
+// stats.json aggregates the fake daily rows and the top countries
 results.set(
   "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
-  [
+  { all: [
     { d: "2026-12-01", kind: "curl", n: 3 },
     { d: "2026-12-01", kind: "browser", n: 1 },
     { d: "2026-12-02", kind: "curl", n: 2 },
-  ],
+  ] },
 );
-results.set("select count(*) n from gets", { n: 42 });
+results.set(
+  "select country, count(*) n from gets where at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+  { all: [
+    { country: "US", n: 4 },
+    { country: "DE", n: 2 },
+  ] },
+);
+results.set("select count(*) n from gets", { first: { n: 42 } });
 res = await call("/stats.json");
 assert.equal(res.status, 200);
 const j = await res.json();
@@ -85,10 +92,14 @@ assert.equal(j.last30, 6);
 assert.equal(j.byKind.curl, 5);
 assert.equal(j.byKind.browser, 1);
 assert.equal(j.byKind.wget, 0);
+assert.deepEqual(j.byCountry, [
+  ["US", 4],
+  ["DE", 2],
+]);
 assert.equal(j.days.length, 2);
 assert.equal(j.days[0].total, 4);
 
-// the html page renders the same numbers and escapes the title
+// the html page renders the same numbers, the countries and escapes the title
 env.TITLE = 'a<b>"c"';
 res = await call("/stats");
 const html = await res.text();
@@ -96,6 +107,8 @@ assert.equal(res.headers.get("content-type"), "text/html; charset=utf-8");
 assert.equal(html.includes("a&lt;b&gt;"), true);
 assert.equal(html.includes("42 total"), true);
 assert.equal(html.includes("--h:"), true); // bars
+assert.equal(html.includes("top countries"), true);
+assert.equal(html.includes("<td>US</td>"), true);
 
 // STATS_TOKEN gates both stats routes, 404 so the gate isn't advertised
 env.STATS_TOKEN = "sekret";
