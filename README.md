@@ -47,6 +47,14 @@ you need a cloudflare account with a zone (domain) on it, and node.
 
 then point your one-liner at `https://get.yourdomain.dev`.
 
+to check it, use your test tag (see `TEST_TAG` below), or the check itself counts as an install:
+
+```
+curl -sI "https://get.yourdomain.dev/?t=thetag"
+```
+
+running tally for more than one domain? keep one config per domain as `wrangler.<name>.jsonc` (gitignored) and deploy with `npx wrangler deploy -c wrangler.<name>.jsonc`.
+
 ## stats
 
 - `/stats` - html page

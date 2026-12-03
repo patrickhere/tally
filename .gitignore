@@ -2,3 +2,4 @@
 wrangler.jsonc
 node_modules/
 sample-stats.html
+wrangler.*.jsonc
