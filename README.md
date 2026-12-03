@@ -55,6 +55,13 @@ then point your one-liner at `https://get.yourdomain.dev`.
 - `/badge` - svg count for READMEs: `![installs](https://get.yourdomain/badge)`. counts curl and wget hits only by default (`?kind=all` for every hit), `?label=` and `?color=` for style, cached 5 minutes. 404s if `STATS_TOKEN` is set: a private tally has no public billboard.
 - set `TEST_TAG` to keep your own test hits out of the numbers: a request with `?t=<tag>` is counted with a test flag and excluded from the stats unless you add `?all=1`. the redirect never carries the query string, so the tag never reaches your install script. your test one-liner becomes `curl -fsSL "https://get.yourdomain/?t=thetag" | sh`
 
+## pings (optional)
+
+set `NOTIFY_URL` (any endpoint that takes a json POST) and tally can tell you when it counts:
+
+- **milestones:** with `NOTIFY_EVERY` set (say `100`), every 100th real install posts `{"type":"tally-milestone","project":"","count":100}`. the read happens in the same fire-and-forget block as the count, so it never slows an install, and only curl/wget hits count.
+- **daily digest:** add the cron trigger (`"triggers": { "crons": ["0 6 * * *"] }`) and once a day the worker posts `{"type":"tally-daily","date":"...","projects":[{"project":"","installs":3}]}` with yesterday's real installs per project. an empty day posts nothing.
+
 ## notes
 
 - one worker tracks one target by default. for more projects on the same worker and d1, set `PROJECTS` to a json map of path prefix -> target: `get.yourdomain/otherproj` redirects there, counts under `otherproj`, and gets its own `/otherproj/stats` and `/otherproj/badge`. the bare path stays the root project, so the main one-liner never grows a path. a prefix named `stats` is refused: the route is reserved.

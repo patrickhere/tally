@@ -252,6 +252,67 @@ res = await call("/");
 assert.equal(res.status, 500);
 env.TARGET = targetBak;
 
+// milestone pings and the daily digest. the worker posts json to NOTIFY_URL
+// (any endpoint that accepts a json POST). with fetch stubbed, no network
+const posts = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, opts) => {
+  posts.push({ url: String(url), body: JSON.parse(opts.body) });
+  return new Response("ok");
+};
+const milestoneSql = "select count(*) n from gets where test = 0 and project = ? and kind in ('curl', 'wget')";
+env.NOTIFY_URL = "https://notify.example/hook";
+env.NOTIFY_EVERY = "100";
+results.set(milestoneSql + '::[""]', { first: { n: 100 } });
+res = await call("/", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(posts.length, 1);
+assert.equal(posts[0].url, "https://notify.example/hook");
+assert.equal(posts[0].body.type, "tally-milestone");
+assert.equal(posts[0].body.project, "");
+assert.equal(posts[0].body.count, 100);
+// 101 is not a milestone, and a non-install hit (browser) never pings either
+results.set(milestoneSql + '::[""]', { first: { n: 101 } });
+res = await call("/", { "user-agent": "Mozilla/5.0" });
+await Promise.all(waits);
+assert.equal(posts.length, 1);
+// without NOTIFY_EVERY, no per-hit pings even on a round number
+env.NOTIFY_EVERY = undefined;
+results.set(milestoneSql + '::[""]', { first: { n: 200 } });
+res = await call("/", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(posts.length, 1);
+
+// the daily digest: one json post per day of yesterday's installs per project
+results.set(
+  "select project, count(*) n from gets where test = 0 and kind in ('curl', 'wget') and date(at) = date('now', '-1 day') group by project",
+  { all: [
+    { project: "", n: 3 },
+    { project: "burner", n: 5 },
+  ] },
+);
+await worker.scheduled({}, env, {});
+assert.equal(posts.length, 2);
+assert.equal(posts[1].body.type, "tally-daily");
+assert.deepEqual(posts[1].body.projects, [
+  { project: "", installs: 3 },
+  { project: "burner", installs: 5 },
+]);
+assert.equal(posts[1].body.date, new Date(Date.now() - 86400000).toISOString().slice(0, 10));
+// an empty day posts nothing
+results.set(
+  "select project, count(*) n from gets where test = 0 and kind in ('curl', 'wget') and date(at) = date('now', '-1 day') group by project",
+  { all: [] },
+);
+await worker.scheduled({}, env, {});
+assert.equal(posts.length, 2);
+// and with no NOTIFY_URL the cron is a no-op
+env.NOTIFY_URL = undefined;
+await worker.scheduled({}, env, {});
+assert.equal(posts.length, 2);
+globalThis.fetch = realFetch;
+env.NOTIFY_EVERY = undefined;
+
 // a failed count write never breaks the redirect, even a synchronous throw
 env.DB = {
   prepare() {

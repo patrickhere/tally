@@ -77,9 +77,49 @@ export default {
         await env.DB.prepare("insert into gets (at, kind, country, agent, path, project, test) values (?, ?, ?, ?, ?, ?, ?)")
           .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40), prefix, marked ? 1 : 0)
           .run();
+        // every-Nth-install ping. costs one extra read per hit, still never
+        // blocks the redirect, and only real installs (curl/wget) count
+        if (env.NOTIFY_URL && env.NOTIFY_EVERY) {
+          const every = parseInt(env.NOTIFY_EVERY, 10);
+          if (every > 0) {
+            const row = await env.DB.prepare(
+              "select count(*) n from gets where test = 0 and project = ? and kind in ('curl', 'wget')",
+            )
+              .bind(prefix)
+              .first();
+            if (row?.n > 0 && row.n % every === 0) {
+              await fetch(env.NOTIFY_URL, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ type: "tally-milestone", project: prefix, count: row.n }),
+              });
+            }
+          }
+        }
       })().catch(() => {}),
     );
     return Response.redirect(target, 302);
+  },
+
+  // daily digest: yesterday's real installs per project, posted once a day.
+  // does nothing unless NOTIFY_URL is set. add the cron in wrangler.jsonc:
+  // "triggers": { "crons": ["0 6 * * *"] }
+  async scheduled(_event, env, _ctx) {
+    if (!env.NOTIFY_URL) return;
+    const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const rows = await env.DB.prepare(
+      "select project, count(*) n from gets where test = 0 and kind in ('curl', 'wget') and date(at) = date('now', '-1 day') group by project",
+    ).all();
+    if (!rows.results?.length) return;
+    await fetch(env.NOTIFY_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "tally-daily",
+        date: day,
+        projects: rows.results.map((r) => ({ project: r.project || "", installs: r.n })),
+      }),
+    });
   },
 };
 

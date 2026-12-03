@@ -1,5 +1,8 @@
 # tally roadmap
 
+status: steps 0 through 6 are all shipped on `main` and tested. what remains
+is the first live deploy and the burner/homebeat adoption, then the v0.2.0 tag.
+
 five features, planned to land in this order. each one is a commit on `main`
 that leaves the worker tested and deployable, so any point can be the release.
 

@@ -24,6 +24,13 @@
     // /<proj> redirects there and counts under <proj>, /<proj>/stats and
     // /<proj>/badge are its own. the bare path stays the root (TARGET).
     // a prefix named "stats" is refused: the route is reserved.
-    // "PROJECTS": { "otherproj": "https://raw.githubusercontent.com/you/other/main/install.sh" }
-  }
+    // "PROJECTS": { "otherproj": "https://raw.githubusercontent.com/you/other/main/install.sh" },
+    // if set, milestone pings: a json POST to this url on every
+    // NOTIFY_EVERY-th real install, and a daily cron digest of yesterday.
+    // uncomment the cron trigger below with it.
+    // "NOTIFY_URL": "https://your-hook-endpoint",
+    // "NOTIFY_EVERY": "100"
+  },
+  // for the daily digest, if NOTIFY_URL is set. 06:00 utc here.
+  // "triggers": { "crons": ["0 6 * * *"] }
 }
