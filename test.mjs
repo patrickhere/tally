@@ -68,9 +68,29 @@ res = await call("/some/very/long/path/that/goes/on");
 await Promise.all(waits);
 assert.equal(rows.at(-1).args[4].length <= 40, true);
 
-// stats.json aggregates the fake daily rows and the top countries
+// a ?t= hit matching TEST_TAG is counted as a test row, others are not
+env.TEST_TAG = "mark";
+res = await call("/?t=mark", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(res.status, 302);
+assert.equal(res.headers.get("location"), "https://example.com/install.sh"); // the tag never reaches the target
+assert.equal(rows.at(-1).args[6], 1);
+res = await call("/?t=wrong", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[6], 0);
+res = await call("/", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[6], 0);
+// no TEST_TAG configured: nothing is ever marked
+env.TEST_TAG = undefined;
+res = await call("/?t=mark", { "user-agent": "curl/8.7.1" });
+await Promise.all(waits);
+assert.equal(rows.at(-1).args[6], 0);
+env.TEST_TAG = "mark";
+
+// stats.json aggregates the fake daily rows and the top countries, real hits only
 results.set(
-  "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
+  "select date(at) d, kind, count(*) n from gets where test = 0 and at >= date('now', '-29 days') group by d, kind order by d",
   { all: [
     { d: "2026-12-01", kind: "curl", n: 3 },
     { d: "2026-12-01", kind: "browser", n: 1 },
@@ -78,13 +98,13 @@ results.set(
   ] },
 );
 results.set(
-  "select country, count(*) n from gets where at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+  "select country, count(*) n from gets where test = 0 and at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
   { all: [
     { country: "US", n: 4 },
     { country: "DE", n: 2 },
   ] },
 );
-results.set("select count(*) n from gets", { first: { n: 42 } });
+results.set("select count(*) n from gets where test = 0", { first: { n: 42 } });
 res = await call("/stats.json");
 assert.equal(res.status, 200);
 const j = await res.json();
@@ -100,6 +120,22 @@ assert.deepEqual(j.byCountry, [
 ]);
 assert.equal(j.days.length, 2);
 assert.equal(j.days[0].total, 4);
+
+// ?all=1 drops the test filter and reads the unfiltered queries
+results.set(
+  "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
+  { all: [{ d: "2026-12-01", kind: "curl", n: 30 }] },
+);
+results.set(
+  "select country, count(*) n from gets where at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+  { all: [{ country: "US", n: 30 }] },
+);
+results.set("select count(*) n from gets", { first: { n: 50 } });
+res = await call("/stats.json?all=1");
+const all = await res.json();
+assert.equal(all.total, 50);
+assert.equal(all.last30, 30);
+assert.equal(all.byCountry[0][0], "US");
 
 // the html page renders the same numbers, the countries and escapes the title
 env.TITLE = 'a<b>"c"';

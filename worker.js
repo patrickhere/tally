@@ -28,20 +28,25 @@ const KINDS = ["curl", "wget", "browser", "bot", "other", "none"];
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (url.pathname === "/stats" || url.pathname === "/stats.json") {
+    const wantStats = url.pathname === "/stats" || url.pathname === "/stats.json";
+    if (wantStats) {
       if (env.STATS_TOKEN && url.searchParams.get("token") !== env.STATS_TOKEN) {
         return new Response("not found\n", { status: 404, headers: { "content-type": "text/plain" } });
       }
-      return stats(req, env, url.pathname === "/stats.json");
+      return stats(req, env, url.pathname === "/stats.json", url.searchParams.get("all") === "1");
     }
 
     const ua = req.headers.get("user-agent") || "";
+    // a ?t=<TEST_TAG> hit is the maintainer testing their own one-liner.
+    // the redirect never carries the query string, so the tag stays private
+    // and the install script never sees it
+    const marked = env.TEST_TAG ? url.searchParams.get("t") === env.TEST_TAG : false;
     // written after the redirect is on its way, and a count that fails
     // (even synchronously, d1 unreachable) never stops an install
     ctx.waitUntil(
       (async () => {
         await env.DB.prepare("insert into gets (at, kind, country, agent, path, project, test) values (?, ?, ?, ?, ?, ?, ?)")
-          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40), "", 0)
+          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40), "", marked ? 1 : 0)
           .run();
       })().catch(() => {}),
     );
@@ -49,14 +54,16 @@ export default {
   },
 };
 
-async function stats(req, env, asJson) {
+async function stats(req, env, asJson, all) {
+  // test hits (ours) are excluded unless ?all=1 says otherwise
+  const onlyReal = all ? "" : "test = 0 and ";
   const daily = await env.DB.prepare(
-    "select date(at) d, kind, count(*) n from gets where at >= date('now', '-29 days') group by d, kind order by d",
+    `select date(at) d, kind, count(*) n from gets where ${onlyReal}at >= date('now', '-29 days') group by d, kind order by d`,
   ).all();
   const countries = await env.DB.prepare(
-    "select country, count(*) n from gets where at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10",
+    `select country, count(*) n from gets where ${onlyReal}at >= date('now', '-29 days') and country != '' group by country order by n desc limit 10`,
   ).all();
-  const total = await env.DB.prepare("select count(*) n from gets").first();
+  const total = await env.DB.prepare(`select count(*) n from gets${all ? "" : " where test = 0"}`).first();
   const title = env.TITLE || new URL(req.url).hostname;
 
   const rows = daily.results || [];

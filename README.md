@@ -50,8 +50,9 @@ then point your one-liner at `https://get.yourdomain.dev`.
 ## stats
 
 - `/stats` - html page
-- `/stats.json` - json: total, last 30 days, per-kind, per-day
+- `/stats.json` - json: total, last 30 days, per-kind, top countries, per-day
 - set `STATS_TOKEN` in the vars to require `?token=<value>` on both. without it they're public (the data is anonymous counts).
+- set `TEST_TAG` to keep your own test hits out of the numbers: a request with `?t=<tag>` is counted with a test flag and excluded from the stats unless you add `?all=1`. the redirect never carries the query string, so the tag never reaches your install script. your test one-liner becomes `curl -fsSL "https://get.yourdomain/?t=thetag" | sh`
 
 ## notes
 
