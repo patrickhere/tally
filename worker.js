@@ -3,15 +3,22 @@
 // client type. no ip addresses are kept: only the time, the client type,
 // the country, the first word of the user agent, and the path.
 //
-// routes:
+// routes (each also exists under /<proj> for a PROJECTS entry):
 //   /*          -> 302 to TARGET, counted
 //   /stats      -> html stats page
 //   /stats.json -> the same numbers as json
+//   /badge      -> svg count for READMEs
 //
 // env:
 //   TARGET      (required) absolute url of your install script
-//   STATS_TOKEN (optional) if set, both stats routes need ?token=<value>
 //   TITLE       (optional) name shown on the stats page
+//   STATS_TOKEN (optional) if set, the stats and badge routes need ?token=<value>
+//   TEST_TAG    (optional) if set, a ?t=<value> hit counts as your own test and
+//               stays out of the stats unless they carry ?all=1
+//   PROJECTS    (optional) json map of path prefix -> target, more projects
+//               on this same worker and d1. the bare path stays the root
+//   NOTIFY_URL  (optional) with NOTIFY_EVERY, a json POST on every Nth real
+//               install; the cron trigger posts a daily digest to it
 
 import { badgeSvg } from "./badge.js";
 
