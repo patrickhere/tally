@@ -54,6 +54,8 @@ assert.equal(row.args[1], "none");
 assert.equal(row.args[2], ""); // country, absent without req.cf
 assert.equal(row.args[3], "");
 assert.equal(row.args[4], "/");
+assert.equal(row.args[5], ""); // project, root
+assert.equal(row.args[6], 0); // test
 
 // a curl hit is classified
 res = await call("/", { "user-agent": "curl/8.7.1" });

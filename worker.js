@@ -40,8 +40,8 @@ export default {
     // (even synchronously, d1 unreachable) never stops an install
     ctx.waitUntil(
       (async () => {
-        await env.DB.prepare("insert into gets (at, kind, country, agent, path) values (?, ?, ?, ?, ?)")
-          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40))
+        await env.DB.prepare("insert into gets (at, kind, country, agent, path, project, test) values (?, ?, ?, ?, ?, ?, ?)")
+          .bind(new Date().toISOString(), kind(ua), req.cf?.country || "", ua.split(" ")[0].slice(0, 40), url.pathname.slice(0, 40), "", 0)
           .run();
       })().catch(() => {}),
     );
