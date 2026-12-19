@@ -1,5 +1,8 @@
 {
   "name": "tally",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning test.mjs && node badge.test.mjs"
+  }
 }
