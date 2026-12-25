@@ -19,5 +19,5 @@ jobs:
         with:
           node-version: latest
 
-      - run: node test.mjs
+      - run: node --disable-warning=ExperimentalWarning test.mjs
       - run: node badge.test.mjs

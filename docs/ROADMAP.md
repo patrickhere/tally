@@ -132,3 +132,19 @@ webhook fires only on 100; the cron path is checked by calling the
 after 5 (multi-project) lands and the burner/homebeat adoption is proven on
 one of them, tag `v0.2.0` and update the README's deploy section with the
 new vars. 6 can land after the tag; it's additive.
+
+## after the first pass
+
+shipped on top of the list above:
+
+- `PROJECTS` accepts the json object wrangler binds, and a bad value returns 500
+  instead of sending every project to the root target. `badge` and `stats.json`
+  are reserved prefixes.
+- powershell and bare `curl` / `wget` count as installs. only GET is counted.
+  the stats headline and the badge use that install count, and the chart fills
+  all 30 utc days.
+- milestone pings increment a `counters` row and read the new total from that
+  write. existing databases run `migrate-v3.sql`.
+- a private tally's badge 404s. stats accept `Authorization: Bearer` or `?token=`.
+  the redirect is `cache-control: no-store`.
+- the node harness runs the worker against sqlite, so the stats queries execute.

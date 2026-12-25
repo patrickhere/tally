@@ -16,21 +16,20 @@
     "TARGET": "https://raw.githubusercontent.com/you/yourrepo/main/install.sh",
     // shown on the stats page. optional
     "TITLE": "your project",
-    // if set, /stats and /stats.json need ?token=<value>. optional
-    // "STATS_TOKEN": "change-me",
-    // if set, marks your own ?t= test hits so they stay out of the stats. optional
-    // "TEST_TAG": "change-me",
     // if set, more projects on this same worker and d1: path prefix -> target.
     // /<proj> redirects there and counts under <proj>, /<proj>/stats and
     // /<proj>/badge are its own. the bare path stays the root (TARGET).
-    // a prefix named "stats" is refused: the route is reserved.
+    // prefixes named stats, stats.json, or badge are refused.
     // "PROJECTS": { "otherproj": "https://raw.githubusercontent.com/you/other/main/install.sh" },
-    // if set, milestone pings: a json POST to this url on every
-    // NOTIFY_EVERY-th real install, and a daily cron digest of yesterday.
-    // uncomment the cron trigger below with it.
-    // "NOTIFY_URL": "https://your-hook-endpoint",
+    // milestone interval. the webhook url itself is a secret:
+    //   npx wrangler secret put NOTIFY_URL
     // "NOTIFY_EVERY": "100"
   },
+  // secrets, not vars:
+  //   npx wrangler secret put STATS_TOKEN
+  //   npx wrangler secret put TEST_TAG
+  //   npx wrangler secret put NOTIFY_URL
+  //
   // for the daily digest, if NOTIFY_URL is set. 06:00 utc here.
   // "triggers": { "crons": ["0 6 * * *"] }
 }
